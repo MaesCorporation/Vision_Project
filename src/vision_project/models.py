@@ -12,10 +12,20 @@ log = logging.getLogger(__name__)
 
 
 def cache_dir() -> Path:
+    """The user's cache folder, or the current one where Windows or a sandbox forbids the first."""
     root = os.environ.get("VISION_PROJECT_CACHE")
-    path = Path(root) if root else Path.home() / ".cache" / "vision-project"
-    path.mkdir(parents=True, exist_ok=True)
-    return path
+    folders = [Path(root)] if root else [Path.home() / ".cache" / "vision-project", Path(".models")]
+    for path in folders:
+        try:
+            path.mkdir(parents=True, exist_ok=True)
+            probe = path / f".write-test-{os.getpid()}"
+            probe.touch()
+            probe.unlink()
+        except OSError:
+            log.debug("Cannot write to %s", path)
+        else:
+            return path.resolve()
+    raise RuntimeError(f"Cannot write to {folders[-1].resolve()}. Set VISION_PROJECT_CACHE.")
 
 
 def fetch(name: str, url: str, sha256: str) -> Path:

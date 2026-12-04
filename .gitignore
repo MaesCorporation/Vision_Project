@@ -20,6 +20,7 @@ tracks*.csv
 
 # --- Model weights and exports: downloaded or generated, never versioned ----
 buffalo_l/
+/.models/
 *.pt
 *.pth
 *.onnx
