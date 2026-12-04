@@ -1,0 +1,46 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "vision-project"
+version = "0.1.0"
+description = "Real-time detection, tracking and behaviour analysis for webcams, files, YouTube and RTSP streams"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "AGPL-3.0-or-later"
+license-files = ["LICENSE"]
+authors = [{ name = "MaesCorp" }]
+keywords = ["computer-vision", "yolo", "tracking", "behaviour-analysis", "real-time"]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Topic :: Scientific/Engineering :: Image Recognition",
+]
+dependencies = [
+  "lap>=0.5.12",            # required by ultralytics' ByteTrack, but not declared by it
+  "numpy>=1.26",
+  "opencv-python>=4.10",
+  "pydantic>=2.7",
+  "pyyaml>=6.0",
+  "supervision>=0.27",
+  "typer>=0.12",
+  "ultralytics>=8.4.226",
+]
+
+[project.optional-dependencies]
+youtube = ["yt-dlp[default,deno]>=2026.11.23"]  # YouTube needs a JavaScript engine: Deno
+onnx = [
+  "onnx>=1.16",
+  "onnxruntime-directml>=1.20; sys_platform == 'win32'",
+  "onnxruntime>=1.20; sys_platform != 'win32'",
+]
+openvino = ["onnx>=1.16", "openvino>=2024.6"]
+faces = ["openvino>=2024.6"]
+ui = ["fastapi>=0.115", "uvicorn[standard]>=0.30"]
+all = ["vision-project[youtube,onnx,openvino,faces,ui]"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/vision_project"]

@@ -1,0 +1,59 @@
+# --- Local-only material: never published -----------------------------------
+/_local/
+
+# --- Personal data and session output ---------------------------------------
+captured_faces/
+tracks*.csv
+/output*
+/runs/
+/outputs/
+*.jsonl
+*.log
+
+# --- Media (a free-licence sample must be re-allowed explicitly) ------------
+*.mp4
+*.avi
+*.mkv
+*.mov
+*.webm
+*.m4v
+
+# --- Model weights and exports: downloaded or generated, never versioned ----
+buffalo_l/
+*.pt
+*.pth
+*.onnx
+*.engine
+*.torchscript
+*.safetensors
+*_openvino_model/
+
+# --- Secrets ----------------------------------------------------------------
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+cookies*.txt
+
+# --- Python -----------------------------------------------------------------
+__pycache__/
+*.py[cod]
+*.egg-info/
+/build/
+/dist/
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+.coverage.*
+htmlcov/
+
+# --- OS and editors ---------------------------------------------------------
+.DS_Store
+Thumbs.db
+desktop.ini
+.idea/
+.vscode/

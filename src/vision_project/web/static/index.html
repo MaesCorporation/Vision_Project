@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Vision Project</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <main id="home">
+    <h1>Vision Project</h1>
+    <form id="start">
+      <label class="sr" for="source">Video link, file path or camera number</label>
+      <input id="source" placeholder="Paste a video link" autocomplete="off" spellcheck="false" autofocus>
+      <button id="go">Start</button>
+    </form>
+    <p>
+      <button class="quiet" id="pick">Open a file</button>
+      <button class="quiet" id="webcam">Use webcam</button>
+      <button class="quiet toggle">Options</button>
+    </p>
+    <input type="file" id="file" accept="video/*" hidden>
+  </main>
+
+  <main id="watch" hidden>
+    <div id="screen">
+      <canvas id="video"></canvas>
+      <svg id="overlay" aria-hidden="true"></svg>
+      <p id="hint" hidden></p>
+    </div>
+    <footer>
+      <button class="quiet" id="pause">Pause</button>
+      <button class="quiet" id="stop">Stop</button>
+      <span id="clock"></span>
+      <span id="alert" role="status"></span>
+      <button class="quiet toggle">Options</button>
+    </footer>
+  </main>
+
+  <aside id="options" aria-label="Options" hidden>
+    <details name="options"><summary>Activity</summary>
+      <p id="counts"></p>
+      <ul id="tracks"></ul>
+      <label>Events <select id="filter"><option value="">All</option></select></label>
+      <ol id="events"></ol>
+    </details>
+    <details name="options"><summary>Detection</summary>
+      <label>Minimum confidence <output id="conf-out"></output>
+        <input type="range" id="conf" min="0.05" max="0.95" step="0.05"></label>
+      <h2>Objects</h2><div class="checks" id="classes"></div>
+      <h2>Alerts</h2><div class="checks" id="rules"></div>
+    </details>
+    <details name="options"><summary>Display</summary>
+      <div class="checks">
+        <label><input type="checkbox" id="show-speed"> Speed</label>
+        <label><input type="checkbox" id="show-trails"> Trails</label>
+        <label><input type="checkbox" id="show-confidence"> Confidence</label>
+      </div>
+    </details>
+    <details name="options"><summary>Age, gender, emotion</summary>
+      <div class="checks" id="faces"></div>
+      <p id="face-notice"></p>
+    </details>
+    <details name="options"><summary>Zones and lines</summary>
+      <p><button id="add-zone">Draw a zone</button> <button id="add-line">Draw a line</button></p>
+      <p id="zone-help">Tick an alert to limit it to that zone.</p>
+      <div id="shapes"></div>
+    </details>
+    <details name="options"><summary>Speed calibration</summary>
+      <p id="cal-state"></p>
+      <div class="row">
+        <label>Width, m <input type="number" id="cal-w" min="0.1" step="0.1" value="5"></label>
+        <label>Depth, m <input type="number" id="cal-d" min="0.1" step="0.1" value="10"></label>
+      </div>
+      <p><button id="add-cal">Mark the rectangle</button> <button id="clear-cal" hidden>Remove</button></p>
+    </details>
+    <details name="options"><summary>Export</summary>
+      <p class="exports">
+        <button id="record">Record video</button>
+        <button data-name="video.mp4">Video</button>
+        <button data-name="events.csv">Events (CSV)</button>
+        <button data-name="events.jsonl">Events (JSONL)</button>
+        <button data-name="config.yaml">Settings</button>
+      </p>
+    </details>
+    <details name="options"><summary>Next video</summary>
+      <div class="row">
+        <label>Engine <select id="backend"></select></label>
+        <label>Detail <select id="imgsz">
+          <option value="480">Fast</option><option value="640">Standard</option><option value="960">Small objects</option>
+        </select></label>
+        <label>Link quality <select id="quality">
+          <option value="fast">480p</option><option value="high" selected>720p</option><option value="best">1080p</option>
+        </select></label>
+        <label>Max FPS <input type="number" id="max-fps" min="1" max="240" placeholder="None"></label>
+      </div>
+      <p id="stats"></p>
+    </details>
+  </aside>
+
+  <p id="toast" role="alert" hidden></p>
+  <script type="module" src="/static/app.js"></script>
+</body>
+</html>

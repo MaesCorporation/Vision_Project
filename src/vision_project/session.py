@@ -1,0 +1,210 @@
+"""Runs a pipeline in the background: capture and analysis never wait for the display."""
+
+from __future__ import annotations
+
+import contextlib
+import logging
+import queue
+import threading
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+
+from .config import AppConfig
+from .pipeline import Pipeline, Result
+from .render.recorder import Recorder, output_dims
+from .sources import open_source
+from .types import Frame
+
+log = logging.getLogger(__name__)
+QUEUE_SIZE = 4
+
+
+@dataclass(frozen=True, slots=True)
+class SessionOptions:
+    source: str
+    quality: str = "high"
+    skip: int = 0
+    max_fps: float | None = None
+    record: Path | None = None
+    realtime: bool = False  # play files at their own speed, instead of as fast as possible
+
+
+class Session:
+    """One analysis, from opening the source to the last frame."""
+
+    def __init__(self, config: AppConfig, options: SessionOptions) -> None:
+        self.options = options
+        self.source = open_source(options.source, options.quality)
+        info = self.source.info
+        rate = min(info.fps / (options.skip + 1), options.max_fps or float("inf"))
+        self.output_fps = rate
+        self.output_size = output_dims(config.display.output_size, info.width, info.height)
+        try:
+            self.pipeline = Pipeline(config, info, rate=rate)
+            self._recorder = self._new_recorder(options.record) if options.record else None
+        except BaseException:
+            self.source.close()
+            raise
+        self.recorded: Path | None = options.record
+        self.latest: Result | None = None
+        self.fps = 0.0  # frames really analysed per second
+        self._last_step = 0.0
+        self.error: str | None = None
+        self.done = threading.Event()
+        self.changed = threading.Condition()
+        self._stop = threading.Event()
+        self._running = threading.Event()
+        self._running.set()
+        self._lock = threading.Lock()  # config and recorder changes happen between two frames
+        self._frames: queue.Queue[Frame | None] = queue.Queue(1 if info.live else QUEUE_SIZE)
+        self._threads = [
+            threading.Thread(target=self._read, name="capture", daemon=True),
+            threading.Thread(target=self._analyse, name="analysis", daemon=True),
+        ]
+
+    # --- control -------------------------------------------------------------
+
+    def start(self) -> None:
+        for thread in self._threads:
+            thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+        self._running.set()
+        if self._threads[1].is_alive():
+            self._threads[1].join(timeout=10)
+
+    @property
+    def paused(self) -> bool:
+        return not self._running.is_set()
+
+    def pause(self, paused: bool) -> None:
+        if paused:
+            self._running.clear()
+        else:
+            self._running.set()
+
+    def configure(self, config: AppConfig) -> None:
+        with self._lock:
+            self.pipeline.configure(config)
+
+    def record(self, path: Path | None) -> None:
+        """Start recording to ``path``, or stop with None."""
+        with self._lock:
+            if self._recorder:
+                self._recorder.close()
+            self._recorder = self._new_recorder(path) if path else None
+            self.recorded = path or self.recorded
+
+    @property
+    def recording(self) -> bool:
+        return self._recorder is not None
+
+    def _new_recorder(self, path: Path) -> Recorder:
+        return Recorder(path, self.output_fps, self.output_size)
+
+    # --- threads -------------------------------------------------------------
+
+    def _read(self) -> None:
+        try:
+            for frame in self.source.frames(self.options.skip, self.options.max_fps):
+                if not self._put(frame):
+                    break
+        except Exception as error:  # reported through self.error
+            log.exception("Capture stopped")
+            self.error = str(error)
+        finally:
+            self._put(None)
+            self.source.close()
+
+    def _put(self, frame: Frame | None) -> bool:
+        live = self.source.info.live and frame is not None
+        while not self._stop.is_set():
+            try:
+                self._frames.put(frame, timeout=0 if live else 0.1)
+                return True
+            except queue.Full:
+                if live:
+                    self._drop_oldest()  # live: being late is worse than missing a frame
+        return False
+
+    def _drop_oldest(self) -> None:
+        with contextlib.suppress(queue.Empty):
+            self._frames.get_nowait()
+
+    def _analyse(self) -> None:
+        pace = _Pace(enabled=self.options.realtime and not self.source.info.live)
+        try:
+            while not self._stop.is_set():
+                if self.paused:
+                    self._running.wait()
+                    pace.reset()
+                    self._last_step = 0.0
+                    continue
+                try:
+                    frame = self._frames.get(timeout=0.1)
+                except queue.Empty:
+                    continue
+                if frame is None:
+                    break
+                pace.wait(frame.t, self._stop)
+                self._step(frame)
+        except Exception as error:  # reported through self.error
+            log.exception("Analysis stopped")
+            self.error = str(error)
+        finally:
+            self._stop.set()
+            with self._lock:
+                if self._recorder:
+                    self._recorder.close()
+                    self._recorder = None
+            self.done.set()
+            with self.changed:
+                self.changed.notify_all()
+
+    def _step(self, frame: Frame) -> None:
+        with self._lock:
+            result = self.pipeline.process(frame)
+            if self._recorder:
+                self._recorder.write(frame.t, result.image)
+        now = time.perf_counter()
+        if self._last_step:
+            speed = 1.0 / max(now - self._last_step, 1e-6)
+            self.fps = speed if not self.fps else self.fps * 0.9 + speed * 0.1
+        self._last_step = now
+        with self.changed:
+            self.latest = result
+            self.changed.notify_all()
+
+    def wait(self, on_result: Callable[[Result], None] | None = None) -> None:
+        """Block until the end. ``on_result`` gets the newest result and may miss some."""
+        shown = None
+        while not self.done.is_set():
+            with self.changed:
+                self.changed.wait(timeout=0.2)
+                result = self.latest
+            if on_result and result is not None and result is not shown:
+                shown = result
+                on_result(result)
+
+
+class _Pace:
+    """Makes a file play at its own speed."""
+
+    def __init__(self, enabled: bool) -> None:
+        self._enabled = enabled
+        self._offset: float | None = None
+
+    def reset(self) -> None:
+        self._offset = None
+
+    def wait(self, t: float, stop: threading.Event) -> None:
+        if not self._enabled:
+            return
+        now = time.perf_counter()
+        if self._offset is None or now - t > self._offset:
+            self._offset = now - t  # first frame, or running late: never fast-forward to catch up
+        else:
+            stop.wait(self._offset + t - now)
