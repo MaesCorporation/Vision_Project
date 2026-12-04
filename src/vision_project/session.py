@@ -15,11 +15,13 @@ from .config import AppConfig
 from .pipeline import Pipeline, Result
 from .render.recorder import Recorder, output_dims
 from .review import Reviewer
-from .sources import open_source
-from .types import Frame
+from .sources import is_url, open_source
+from .types import Frame, SourceInfo
 
 log = logging.getLogger(__name__)
-QUEUE_SIZE = 4
+BUFFER_S = 2.0  # read ahead, to play through the pauses of a connection
+BUFFER_BYTES = 200_000_000
+MAX_LATE_S = 0.25
 
 
 @dataclass(frozen=True, slots=True)
@@ -60,7 +62,7 @@ class Session:
         self._running = threading.Event()
         self._running.set()
         self._lock = threading.Lock()  # config and recorder changes happen between two frames
-        self._frames: queue.Queue[Frame | None] = queue.Queue(1 if info.live else QUEUE_SIZE)
+        self._frames: queue.Queue[Frame | None] = queue.Queue(_buffer_size(info))
         self._threads = [
             threading.Thread(target=self._read, name="capture", daemon=True),
             threading.Thread(target=self._analyse, name="analysis", daemon=True),
@@ -137,7 +139,8 @@ class Session:
             self.source.close()
 
     def _put(self, frame: Frame | None) -> bool:
-        live = self.source.info.live and frame is not None
+        info = self.source.info
+        live = info.live and not info.segmented and frame is not None
         while not self._stop.is_set():
             try:
                 self._frames.put(frame, timeout=0 if live else 0.1)
@@ -152,7 +155,9 @@ class Session:
             self._frames.get_nowait()
 
     def _analyse(self) -> None:
-        pace = _Pace(enabled=self.options.realtime and not self.source.info.live)
+        info = self.source.info
+        watched = info.live or is_url(self.options.source)
+        pace = _Pace(enabled=info.segmented or (self.options.realtime and not info.live))
         try:
             while not self._stop.is_set():
                 if self.paused:
@@ -160,12 +165,18 @@ class Session:
                     pace.reset()
                     self._last_step = 0.0
                     continue
+                ready = not self._frames.empty()
                 try:
                     frame = self._frames.get(timeout=0.1)
                 except queue.Empty:
+                    pace.reset()  # the connection is stuck: carry on from there
                     continue
                 if frame is None:
                     break
+                if pace.late(frame.t):
+                    if watched and ready:
+                        continue  # the analysis is too slow: skip pictures to keep the speed
+                    pace.reset()
                 pace.wait(frame.t, self._stop)
                 self._step(frame)
         except Exception as error:  # reported through self.error
@@ -211,8 +222,16 @@ class Session:
                 on_result(result)
 
 
+def _buffer_size(info: SourceInfo) -> int:
+    """How many frames to read ahead. A camera has none: being late is worse."""
+    if info.live and not info.segmented:
+        return 1
+    fits = BUFFER_BYTES // max(1, info.width * info.height * 3)
+    return max(4, min(round(info.fps * BUFFER_S), fits))
+
+
 class _Pace:
-    """Makes a file play at its own speed."""
+    """Plays a video at its own speed."""
 
     def __init__(self, enabled: bool) -> None:
         self._enabled = enabled
@@ -221,11 +240,15 @@ class _Pace:
     def reset(self) -> None:
         self._offset = None
 
+    def late(self, t: float) -> bool:
+        """Small delays are caught up. After a long one, playback carries on from there."""
+        return self._offset is not None and time.perf_counter() - t > self._offset + MAX_LATE_S
+
     def wait(self, t: float, stop: threading.Event) -> None:
         if not self._enabled:
             return
-        now = time.perf_counter()
-        if self._offset is None or now - t > self._offset:
-            self._offset = now - t  # first frame, or running late: never fast-forward to catch up
-        else:
-            stop.wait(self._offset + t - now)
+        if self._offset is None:
+            self._offset = time.perf_counter() - t
+        # Event.wait is only accurate to 16 ms on Windows, as long as a frame at 60 FPS.
+        while (left := self._offset + t - time.perf_counter()) > 0 and not stop.is_set():
+            time.sleep(min(left, 0.1))

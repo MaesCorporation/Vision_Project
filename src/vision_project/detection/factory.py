@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import importlib.util
 import logging
-import statistics
 import time
 from pathlib import Path
 
@@ -17,7 +16,7 @@ from .letterbox import network_size
 from .runtimes import OnnxDetector, OpenVinoDetector, TorchDetector
 
 log = logging.getLogger(__name__)
-FAST_ENOUGH_MS = 15.0  # no need to try the other backends
+FAST_ENOUGH_MS = 25.0  # keeps up with 30 FPS: no need to try the other backends
 PROVIDERS = {
     "onnx-directml": "DmlExecutionProvider",
     "onnx-cuda": "CUDAExecutionProvider",
@@ -26,7 +25,10 @@ PROVIDERS = {
 
 
 def available_backends() -> list[Backend]:
-    """Installed backends, fastest first."""
+    """Installed backends, in the order to try them.
+
+    OpenVINO comes before DirectML: other programs can hold a shared GPU for seconds at a time.
+    """
     found: list[Backend] = []
     providers: list[str] = []
     if importlib.util.find_spec("onnxruntime"):
@@ -40,10 +42,10 @@ def available_backends() -> list[Backend]:
         found.append("onnx-cuda")
     if cuda:
         found.append("torch")
-    if "DmlExecutionProvider" in providers:
-        found.append("onnx-directml")
     if importlib.util.find_spec("openvino"):
         found.append("openvino")
+    if "DmlExecutionProvider" in providers:
+        found.append("onnx-directml")
     if "CPUExecutionProvider" in providers:
         found.append("onnx-cpu")
     if not cuda:
@@ -108,11 +110,11 @@ def create_detector(config: AppConfig, width: int, height: int) -> Detector:
 def _milliseconds(detector: Detector, image: np.ndarray) -> float:
     detector.detect(image, 0.5)  # the first run includes the warm-up
     runs = []
-    for _ in range(3):
+    for _ in range(10):
         start = time.perf_counter()
         detector.detect(image, 0.5)
         runs.append((time.perf_counter() - start) * 1000)
-    return statistics.median(runs)
+    return min(runs)  # the others were slowed down by something else
 
 
 def _build(backend: Backend, config: AppConfig, width: int, height: int) -> Detector:

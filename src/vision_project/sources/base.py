@@ -13,6 +13,7 @@ from ..types import Frame, SourceInfo
 log = logging.getLogger(__name__)
 DEFAULT_FPS = 30.0
 MAX_RECONNECTS = 5
+MAX_JUMP_S = 2.0
 
 
 class SourceError(RuntimeError):
@@ -40,9 +41,16 @@ class Sampler:
 
 class VideoSource:
     def __init__(
-        self, opener: Callable[[], cv2.VideoCapture], label: str, *, live: bool, retry: bool = False
+        self,
+        opener: Callable[[], cv2.VideoCapture],
+        label: str,
+        *,
+        live: bool,
+        retry: bool = False,
+        segmented: bool = False,
     ) -> None:
         self._opener = opener
+        self._shift = 0.0
         self._retry = retry
         self._cap = opener()
         if not self._cap.isOpened():
@@ -55,15 +63,17 @@ class VideoSource:
             fps=fps if 1.0 <= fps <= 240.0 else DEFAULT_FPS,
             live=live,
             frame_count=0 if live else max(0, int(self._cap.get(cv2.CAP_PROP_FRAME_COUNT))),
+            segmented=segmented,
         )
 
     def frames(self, skip: int = 0, max_fps: float | None = None) -> Iterator[Frame]:
         """Yield the frames to process. Skipped frames are never fully decoded."""
         sampler = Sampler(skip, max_fps)
         start = time.monotonic()
-        index, last_t = 0, -1.0
+        arrival = self.info.live and not self.info.segmented
+        index, last_t = 0, -1.0 / self.info.fps
         while self._grab():
-            t = time.monotonic() - start if self.info.live else self._media_time(last_t)
+            t = time.monotonic() - start if arrival else self._media_time(last_t)
             last_t = t
             if sampler.keep(index, t):
                 ok, image = self._cap.retrieve()
@@ -72,9 +82,13 @@ class VideoSource:
             index += 1
 
     def _media_time(self, last_t: float) -> float:
-        t = self._cap.get(cv2.CAP_PROP_POS_MSEC) / 1000.0
+        t = self._cap.get(cv2.CAP_PROP_POS_MSEC) / 1000.0 - self._shift
+        following = last_t + 1.0 / self.info.fps
+        if self.info.live and not last_t < t < last_t + MAX_JUMP_S:
+            self._shift += t - following  # the clock restarts after an ad or a reconnection
+            return following
         # Some containers report no timestamps, or the same one twice.
-        return t if t > last_t else last_t + 1.0 / self.info.fps
+        return t if t > last_t else following
 
     def _grab(self) -> bool:
         if self._cap.grab():

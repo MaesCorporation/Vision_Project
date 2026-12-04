@@ -24,6 +24,7 @@ class SourceInfo:
     fps: float
     live: bool
     frame_count: int = 0
+    segmented: bool = False  # live, but sent in chunks of several seconds (HLS)
 
 
 @dataclass(slots=True)

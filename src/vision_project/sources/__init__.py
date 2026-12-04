@@ -7,7 +7,7 @@ from .file import open_file
 from .url import is_url, open_url
 from .webcam import open_webcam
 
-__all__ = ["SourceError", "VideoSource", "open_source"]
+__all__ = ["SourceError", "VideoSource", "is_url", "open_source"]
 
 
 def open_source(spec: str, quality: str = "high") -> VideoSource:
