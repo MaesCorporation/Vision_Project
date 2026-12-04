@@ -168,6 +168,10 @@ class Pipeline:
             "most_at_once": self._peak,
             "events": dict(self.journal.counts),
         }
+        if self.journal.reviewed:
+            summary["second_opinion"] = dict(
+                Counter(e.verdict or "described" for e in self.journal.reviewed)
+            )
         if self.line_counts:
             summary["lines"] = {
                 name: f"{count['in']} in, {count['out']} out"

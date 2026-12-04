@@ -24,6 +24,7 @@ has its own interface, and works on any video you give it. Try it, take it apart
 - **Alerts** on falls, running, chasing, panic, loitering, abandoned bags and abnormal speeds
 - **Counts** who crosses a line, and watches the zones you draw
 - **Estimates** speed in km/h and, if you turn it on, age, gender and emotion
+- **Double-checks** its alerts, if you want, with an AI that looks at the scene and describes it
 - **Exports** the annotated video and the list of events
 
 Everything is analysed on your own computer.
@@ -60,6 +61,24 @@ python -m vision_project run --source webcam --face-attributes
 
 Press `q` to quit. Add `--help` to see every option.
 
+## Let an AI check the alerts
+
+Alerts come from simple rules, so some are wrong. A small vision model,
+[LFM3-VL](https://ollama.com/library/lfm3-vl), can look at each one, confirm it or call it doubtful, and
+say what it sees:
+
+> **Fall.** Confirmed: the person is lying on the floor.
+
+It runs on your computer, through [Ollama](https://ollama.com/download). Install Ollama, then download
+the model (1.5 GB):
+
+```
+ollama pull lfm3-vl
+```
+
+Tick **Options > Detection > Check alerts with a local AI**, or add `--review` on the command line.
+Falls, running, chasing and panic get a verdict. The other alerts only get a description.
+
 ## Disclaimer and privacy
 
 **This is an educational project.** It is provided as is, without any warranty. You alone are
@@ -80,4 +99,6 @@ liability for that use, to the extent the law allows.
 [supervision](https://github.com/roboflow/supervision),
 [YuNet](https://huggingface.co/opencv/face_detection_yunet) and
 [Open Model Zoo](https://github.com/openvinotoolkit/open_model_zoo).
+LFM3-VL, by Liquid AI, is downloaded separately and has
+[its own license](https://huggingface.co/LiquidAI/LFM3-VL-2B/blob/main/LICENSE), with a limit for large companies.
 Demo clips by [Intel](https://github.com/intel-iot-devkit/sample-videos), CC BY 4.0, annotated here.

@@ -1,6 +1,6 @@
 const $ = (id) => document.getElementById(id);
 const canvas = $("video"), pen = canvas.getContext("2d"), svg = $("overlay");
-let config, rules = [], lastEvent = 0, session = null, closed = null, state = {}, events = [];
+let config, rules = [], lastEvent = 0, lastReview = 0, session = null, closed = null, state = {}, events = [];
 let frozen = false, draft = null, saving, lastPanel = -1000;
 
 // --- small helpers ---------------------------------------------------------
@@ -117,7 +117,7 @@ for (const button of document.querySelectorAll("[data-name]")) {
 
 function connect() {
   const socket = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`);
-  const next = () => socket.readyState === 1 && socket.send(JSON.stringify({ event: lastEvent }));
+  const next = () => socket.readyState === 1 && socket.send(JSON.stringify({ event: lastEvent, review: lastReview }));
   socket.binaryType = "blob";
   socket.onopen = next;
   socket.onclose = () => setTimeout(connect, 1000);
@@ -147,9 +147,9 @@ async function paint(blob) {
 function showState(message) {
   if (message.session !== session) {
     session = message.session;
-    lastEvent = 0;
+    lastEvent = lastReview = 0;
     events = [];
-    message.events = []; // filtered with the old session's counter: ask again from the start
+    message.events = message.reviews = []; // filtered with the old session's counter: ask again from the start
     $("filter").replaceChildren(new Option("All", ""));
   }
   if (session === closed) return;
@@ -161,6 +161,10 @@ function showState(message) {
     events.push(event);
     const known = [...$("filter").options].some((option) => option.value === event.type);
     if (!known) $("filter").add(new Option(words(event.type), event.type));
+  }
+  for (const reviewed of message.reviews) {
+    lastReview++;
+    Object.assign(events.find((event) => event.n === reviewed.n) ?? {}, reviewed);
   }
   events = events.slice(-500);
 
@@ -178,7 +182,10 @@ function showState(message) {
 }
 
 function showActivity({ totals, tracks = [], lines, fps, latency, detector }) {
-  const alerts = tracks.flatMap((track) => track.alerts.map((alert) => `${words(alert)}: ${track.name} ${track.id}`));
+  const alerts = tracks.flatMap((track) => track.alerts.map((alert) => {
+    const { verdict } = events.findLast((event) => event.type === alert && event.track_id === track.id) ?? {};
+    return `${words(alert)}: ${track.name} ${track.id}${verdict ? ` (${verdict})` : ""}`;
+  }));
   $("alert").textContent = alerts.join(", ");
   $("stats").textContent = `${Math.round(fps)} FPS, ${latency ?? 0} ms, ${detector}`;
   $("counts").textContent = [
@@ -191,9 +198,11 @@ function showActivity({ totals, tracks = [], lines, fps, latency, detector }) {
   }));
   const wanted = $("filter").value;
   const shown = events.filter((event) => !wanted || event.type === wanted).slice(-150).reverse();
-  $("events").replaceChildren(...shown.map((event) => {
+  $("events").replaceChildren(...shown.flatMap((event) => {
     const who = [`${event.cls} ${event.track_id}`, event.zone].filter(Boolean).join(", ");
-    return row(`${clock(event.t)} ${words(event.type)}`, who, !/^(zone|line)_/.test(event.type));
+    const line = row(`${clock(event.t)} ${words(event.type)}`, who, !/^(zone|line)_/.test(event.type));
+    if (!event.note) return [line];
+    return [line, el("li", { className: "note", textContent: (event.verdict ? `${words(event.verdict)}: ` : "") + event.note })];
   }));
 }
 
@@ -232,6 +241,7 @@ async function loadConfig() {
   $("conf").value = config.model.confidence;
   $("conf-out").textContent = `${Math.round(config.model.confidence * 100)}%`;
   for (const name of ["speed", "trails", "confidence"]) $(`show-${name}`).checked = config.display[`show_${name}`];
+  $("review").checked = config.review.enabled;
   $("backend").replaceChildren(...data.backends.map((b) => new Option(b === "auto" ? "Automatic" : b, b)));
   $("backend").value = config.model.backend;
   $("imgsz").value = config.model.imgsz;
@@ -257,6 +267,7 @@ $("conf").oninput = () => {
   $("conf-out").textContent = `${Math.round(config.model.confidence * 100)}%`;
   save();
 };
+$("review").onchange = () => { config.review.enabled = $("review").checked; save(); };
 for (const name of ["speed", "trails", "confidence"]) {
   $(`show-${name}`).onchange = (event) => { config.display[`show_${name}`] = event.target.checked; save(); };
 }

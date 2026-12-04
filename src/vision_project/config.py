@@ -126,6 +126,14 @@ class FaceConfig(Model):
     min_face_px: int = Field(default=32, ge=16)
 
 
+class ReviewConfig(Model):
+    """A vision model, run by Ollama, gives a second opinion on each alert."""
+
+    enabled: bool = False
+    model: str = "lfm3-vl"
+    url: str = Field(default="http://127.0.0.1:11434", pattern=r"^https?://")
+
+
 class DisplayConfig(Model):
     show_speed: bool = False
     show_trails: bool = True
@@ -142,6 +150,7 @@ class AppConfig(Model):
     zones: list[ZoneConfig] = Field(default_factory=list)
     lines: list[LineConfig] = Field(default_factory=list)
     faces: FaceConfig = Field(default_factory=FaceConfig)
+    review: ReviewConfig = Field(default_factory=ReviewConfig)
     display: DisplayConfig = Field(default_factory=DisplayConfig)
 
     @model_validator(mode="after")

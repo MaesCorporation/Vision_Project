@@ -9,12 +9,14 @@ from collections import Counter, deque
 from dataclasses import asdict, dataclass, fields
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Literal
 
 MERGE_GAP_S = 2.0  # an alert that flickers for less than this is a single event
 MAX_EVENTS = 100_000
+Verdict = Literal["confirmed", "doubtful", "unclear"]
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(slots=True)
 class Event:
     n: int
     time: str  # clock time, UTC
@@ -24,12 +26,15 @@ class Event:
     cls: str
     zone: str | None
     speed_kmh: float | None
+    verdict: Verdict | None = None  # second opinion, see review.py
+    note: str | None = None
 
 
 class Journal:
     def __init__(self) -> None:
         self.events: deque[Event] = deque(maxlen=MAX_EVENTS)
         self.counts: Counter[str] = Counter()
+        self.reviewed: list[Event] = []
         self._total = 0
         self._active: dict[tuple[str, int, str | None], float] = {}
 
@@ -67,6 +72,10 @@ class Journal:
         self.events.append(event)
         self.counts[type_] += 1
         return event
+
+    def review(self, event: Event, verdict: Verdict | None, note: str) -> None:
+        event.note, event.verdict = note, verdict
+        self.reviewed.append(event)
 
     def ended(self, t: float, type_: str) -> list[tuple[int, str | None]]:
         """Forget, and return, the situations of this type that stopped."""

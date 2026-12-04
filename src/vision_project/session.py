@@ -14,6 +14,7 @@ from pathlib import Path
 from .config import AppConfig
 from .pipeline import Pipeline, Result
 from .render.recorder import Recorder, output_dims
+from .review import Reviewer
 from .sources import open_source
 from .types import Frame
 
@@ -43,6 +44,7 @@ class Session:
         self.output_size = output_dims(config.display.output_size, info.width, info.height)
         try:
             self.pipeline = Pipeline(config, info, rate=rate)
+            self._reviewer = self._new_reviewer(config)
             self._recorder = self._new_recorder(options.record) if options.record else None
         except BaseException:
             self.source.close()
@@ -73,6 +75,8 @@ class Session:
     def stop(self) -> None:
         self._stop.set()
         self._running.set()
+        if self._reviewer:
+            self._reviewer.cancel()
         if self._threads[1].is_alive():
             self._threads[1].join(timeout=10)
 
@@ -87,8 +91,21 @@ class Session:
             self._running.set()
 
     def configure(self, config: AppConfig) -> None:
+        old, changed = self._reviewer, self.pipeline.config.review != config.review
+        reviewer = self._new_reviewer(config) if changed else old
         with self._lock:
             self.pipeline.configure(config)
+            self._reviewer = reviewer
+        if changed and old:
+            old.cancel()
+
+    def _new_reviewer(self, config: AppConfig) -> Reviewer | None:
+        return Reviewer(config.review, self.pipeline.journal) if config.review.enabled else None
+
+    def wait_reviews(self) -> None:
+        """Block until the last alerts got their second opinion, or the session is stopped."""
+        if self._reviewer:
+            self._reviewer.join()
 
     def record(self, path: Path | None) -> None:
         """Start recording to ``path``, or stop with None."""
@@ -160,6 +177,8 @@ class Session:
                 if self._recorder:
                     self._recorder.close()
                     self._recorder = None
+                if self._reviewer:
+                    self._reviewer.finish()
             self.done.set()
             with self.changed:
                 self.changed.notify_all()
@@ -167,6 +186,8 @@ class Session:
     def _step(self, frame: Frame) -> None:
         with self._lock:
             result = self.pipeline.process(frame)
+            if self._reviewer:
+                self._reviewer.see(result)
             if self._recorder:
                 self._recorder.write(frame.t, result.image)
         now = time.perf_counter()

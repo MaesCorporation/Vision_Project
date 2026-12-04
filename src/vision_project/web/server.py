@@ -219,7 +219,8 @@ def create_app(config: AppConfig, any_host: bool = False) -> FastAPI:
         shown: tuple[Session, int] | None = None
         try:
             while True:
-                since = int((await socket.receive_json()).get("event", 0))
+                request = await socket.receive_json()
+                since, reviewed = int(request.get("event", 0)), int(request.get("review", 0))
                 session = studio.session
                 if session is None:
                     await asyncio.sleep(0.2)
@@ -228,7 +229,7 @@ def create_app(config: AppConfig, any_host: bool = False) -> FastAPI:
                 last = shown[1] if shown and shown[0] is session else -1
                 result = await run_in_threadpool(_next_result, session, last)
                 fresh = result is not None and result.frame.index != last
-                state = await run_in_threadpool(_state, session, result, since)
+                state = await run_in_threadpool(_state, session, result, since, reviewed)
                 await socket.send_json(state | {"image": fresh})
                 if fresh and result is not None:
                     shown = (session, result.frame.index)
@@ -247,7 +248,7 @@ def _next_result(session: Session, last: int) -> Result | None:
         return session.latest
 
 
-def _state(session: Session, result: Result | None, since: int) -> dict[str, Any]:
+def _state(session: Session, result: Result | None, since: int, reviewed: int) -> dict[str, Any]:
     pipeline, info = session.pipeline, session.source.info
     classes = pipeline.config.classes
     state: dict[str, Any] = {
@@ -266,6 +267,7 @@ def _state(session: Session, result: Result | None, since: int) -> dict[str, Any
         "totals": pipeline.totals(),
         "lines": pipeline.line_counts,
         "events": [asdict(e) for e in list(pipeline.journal.events)[-200:] if e.n > since],
+        "reviews": [asdict(e) for e in pipeline.journal.reviewed[reviewed:]],
     }
     if result is None:
         return state
